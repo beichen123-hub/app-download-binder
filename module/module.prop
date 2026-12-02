@@ -1,6 +1,6 @@
 id=app_download_binder
 name=App Download Binder (应用下载目录归类)
-version=v3.3.0
-versionCode=330
+version=v3.4.0
+versionCode=340
 author=KrisWu & Antigravity
-description=支持 3 种目录层级自选（平铺/二级收纳/三级分类）| 自动防相册重复 | 开机解锁自动挂载 | 规则库引用自 Kindness-Net/storage-redirection-x-rules
+description=一软件一文件夹直达下载内容（无多余子分类）| 支持 3 种目录层级自选 | 刷入即用 | 规则库引用自 Kindness-Net/storage-redirection-x-rules

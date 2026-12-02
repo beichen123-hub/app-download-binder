@@ -13,7 +13,6 @@ LAST_SCAN_FILE="$MODDIR/last_scan.ts"
 MOUNTED_LIST="$MODDIR/mounted_paths.list"
 PROP_FILE="$MODDIR/module.prop"
 
-# 默认参数（可在 rules.conf 中覆盖）
 # LAYOUT_MODE: 1=Download/<软件名>, 2=Download/应用下载/<软件名>, 3=Download/应用下载/<分类>/<软件名>
 LAYOUT_MODE=2
 OUT_ROOT="Download/应用下载"
@@ -126,13 +125,13 @@ dir_has_user_files() {
     [ "$(count_user_files "$1")" -gt 0 ]
 }
 
+# 判断是否属于缓存、日志、缩略图、更新包或系统相册（Pictures/DCIM）等非纯下载路径
 is_junk_path() {
     _LOWER="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
     case "$_LOWER" in
         *cache*|*log*|*thumb*|*temp*|*/tmp*|*sticker*|*avatar*|*emoji*|*voice*|\
         *update*|*upgrade*|*preprocess*|*/asr*|*taolive*|*theme*|*patch*|*plugin*|*webview*|\
-        pictures/camera|dcim/camera|pictures/screenshots|dcim/screenshots|dcim/screenrecorder|\
-        pictures/gallery|dcim/restored|dcim/sdp|pictures/wv_save_image)
+        pictures/*|dcim/*)
             case "$_LOWER" in
                 android/data/com.tencent.wework/files/filecache/*) return 1 ;;
             esac
@@ -156,7 +155,6 @@ is_raw_pkg_name() {
     esac
 }
 
-# 大小写不敏感归一化为统一中文软件名，确保一软件一文件夹
 normalize_app_name() {
     _LOW="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
     case "$_LOW" in
@@ -209,7 +207,6 @@ normalize_app_name() {
     esac
 }
 
-# 三级分类模式（LAYOUT_MODE=3）下的软件分类
 get_app_category() {
     case "$1" in
         微信|QQ|TIM|企业微信|Telegram|Nekogram|NekoX|Telegram-X|钉钉|飞书|微博|小红书|知乎|BOSS直聘|知识星球|BaiduHi)
@@ -236,7 +233,6 @@ get_app_category() {
     esac
 }
 
-# 根据当前 LAYOUT_MODE 生成目标相对路径
 resolve_pub_rel() {
     _RAW_LEFT="$1"
     case "$_RAW_LEFT" in
@@ -251,7 +247,6 @@ resolve_pub_rel() {
             _NAME="${_NAME%%/*}"
             ;;
         */*)
-            # 用户显式自定义了非 Download 路径（如 我的文件/微信），完全尊重
             echo "$_RAW_LEFT"
             return
             ;;
@@ -294,13 +289,13 @@ extract_pkg_root() {
             PKG="${REST%%/*}"
             [ -n "$PKG" ] && echo "$BASE/Android/obb/$PKG"
             ;;
-        download/weixin|pictures/weixin)
+        download/weixin)
             echo "$BASE/Android/data/com.tencent.mm"
             ;;
         download/qq)
             echo "$BASE/Android/data/com.tencent.mobileqq"
             ;;
-        download/wecom|dcim/weixinwork)
+        download/wecom)
             echo "$BASE/Android/data/com.tencent.wework"
             ;;
         download/telegram)
@@ -316,31 +311,11 @@ extract_pkg_root() {
     esac
 }
 
-make_sub_label() {
-    _ORIG="$1"
-    _LOW="$(printf '%s' "$_ORIG" | tr 'A-Z' 'a-z')"
-    case "$_LOW" in
-        pictures/*|dcim/*) echo "图片视频" ;;
-        download/*) echo "保存" ;;
-        *micromsg/download) echo "文件" ;;
-        *qqfile_recv|*timfile_recv) echo "文件" ;;
-        *wework/files/filecache*) echo "文件" ;;
-        *telegram\ files) echo "文件" ;;
-        *telegram\ documents) echo "文档" ;;
-        */sdcard/*) echo "隔离目录" ;;
-        *)
-            _BN="$(basename "$_ORIG")"
-            [ -n "$_BN" ] && echo "$_BN" || echo "下载"
-            ;;
-    esac
-}
-
 rule_exists_in_conf() {
     DST_CHECK="$1"
     tr -d '\r' < "$CONF" | grep -Fiq "|$DST_CHECK"
 }
 
-# 写入简写规则：软件名|原相对路径（切换 LAYOUT_MODE 时自动适配层级）
 append_auto_rule() {
     APP_OR_PUB="$1"
     ORIG_REL="$2"
@@ -394,6 +369,7 @@ scan_new_apps() {
             ORIG_REL="${ENTRY#*|}"
             [ -z "$APP_NAME" ] || [ -z "$ORIG_REL" ] && continue
             is_raw_pkg_name "$APP_NAME" && continue
+            is_junk_path "$ORIG_REL" && continue
 
             ORIG_FULL="$BASE/$ORIG_REL"
             if [ -d "$ORIG_FULL" ] && dir_has_user_files "$ORIG_FULL"; then
@@ -453,24 +429,20 @@ safe_remove_empty_mountpoint() {
     fi
 }
 
-# 递归安全卸载并清理指定总目录（支持 2 级与 3 级分类目录，绝不误删原文件）
 safe_unmount_and_clean_root() {
     ROOT_REL="$1"
-    # 绝对禁止直接清理 Download 根目录本身
     case "$ROOT_REL" in
         Download|download|""|/) return ;;
     esac
     ROOT_LOWER="$BASE/$ROOT_REL"
     ROOT_FUSE="$FUSE_BASE/$ROOT_REL"
 
-    # 先卸载 FUSE 层（若有）
     if [ -d "$ROOT_FUSE" ]; then
         find "$ROOT_FUSE" -depth -type d 2>/dev/null | while IFS= read -r _FD; do
             is_mounted "$_FD" && run_global umount -l "$_FD" 2>/dev/null
         done
     fi
 
-    # 深度优先由内向外安全卸载并仅用 rmdir 清理空壳目录
     if [ -d "$ROOT_LOWER" ]; then
         find "$ROOT_LOWER" -depth -type d 2>/dev/null | while IFS= read -r _D; do
             is_mounted "$_D" && run_global umount -l "$_D" 2>/dev/null
@@ -482,7 +454,6 @@ safe_unmount_and_clean_root() {
     fi
 }
 
-# 精准清理 mounted_paths.list 记录的所有挂载点（平铺模式 LAYOUT_MODE=1 安全清理必备）
 unmount_recorded_paths() {
     [ ! -f "$MOUNTED_LIST" ] && return
     while IFS= read -r _MREL || [ -n "$_MREL" ]; do
@@ -493,7 +464,6 @@ unmount_recorded_paths() {
         is_mounted "$_ML" && run_global umount -l "$_ML" 2>/dev/null
         safe_remove_empty_mountpoint "$_ML"
 
-        # 顺带清理空的父级汇总目录（但不碰 Download 根目录本身）
         _PARENT="$(dirname "$_MREL")"
         case "$_PARENT" in
             Download|download|"."|"/") ;;
@@ -570,7 +540,6 @@ apply_bind_rules() {
     chmod 770 "$BASE/$OUT_ROOT" 2>/dev/null
 
     # 二级/三级模式下，在总目录 Download/应用下载/.nomedia 放置 .nomedia 防止相册重复
-    # （一级平铺模式绝不在 Download 根目录放 .nomedia，改为放在各个未挂载的汇总父目录内）
     NOMEDIA_NEW=0
     if [ "$LAYOUT_MODE" != "1" ] && [ ! -f "$BASE/$OUT_ROOT/.nomedia" ]; then
         touch "$BASE/$OUT_ROOT/.nomedia" 2>/dev/null
@@ -579,15 +548,18 @@ apply_bind_rules() {
         NOMEDIA_NEW=1
     fi
 
-    log_msg "开始应用规则 (LAYOUT_MODE=$LAYOUT_MODE, OUT_ROOT=$OUT_ROOT, FUSE=$USE_FUSE)"
+    log_msg "开始应用规则 (LAYOUT_MODE=$LAYOUT_MODE, OUT_ROOT=$OUT_ROOT, 一软件一直达)"
 
     MOUNTED_COUNT=0
     SKIPPED_COUNT=0
     FAILED_COUNT=0
 
-    ACTIVE_LIST="$MODDIR/.active_rules.tmp"
+    # Pass 1: 收集每个软件(PUB_REL)的所有有效候选源目录及其文件数
+    CAND_LIST="$MODDIR/.cand_rules.tmp"
+    PUB_LIST="$MODDIR/.pub_list.tmp"
     SEEN_ORIG_LOW="$MODDIR/.seen_orig.tmp"
-    : > "$ACTIVE_LIST"
+    : > "$CAND_LIST"
+    : > "$PUB_LIST"
     : > "$SEEN_ORIG_LOW"
 
     while IFS= read -r RAW_LINE || [ -n "$RAW_LINE" ]; do
@@ -619,7 +591,7 @@ apply_bind_rules() {
         PUB_LOWER="$BASE/$PUB_REL"
         ORIG_LOWER="$BASE/$ORIG_REL"
 
-        # 防止同路径自挂或递归套娃挂载（如平铺模式下 Download/QQ <- Download/QQ）
+        # 防止同路径自挂或递归套娃
         _PUB_LOW_CI="$(printf '%s' "$PUB_LOWER" | tr 'A-Z' 'a-z')"
         _ORIG_LOW_CI="$(printf '%s' "$ORIG_LOWER" | tr 'A-Z' 'a-z')"
         case "$_PUB_LOW_CI/" in
@@ -635,12 +607,19 @@ apply_bind_rules() {
                 ;;
         esac
 
-        if [ ! -d "$ORIG_LOWER" ]; then
+        # 计算候选分值：目录存在且有文件 => 1000 + 文件数；目录存在但空 => 1；目录不存在但 App 已安装 => 0
+        SCORE=-1
+        if [ -d "$ORIG_LOWER" ]; then
+            _FC="$(count_user_files "$ORIG_LOWER")"
+            if [ "$_FC" -gt 0 ]; then
+                SCORE=$((1000 + _FC))
+            else
+                SCORE=1
+            fi
+        else
             PKG_ROOT="$(extract_pkg_root "$ORIG_REL")"
             if [ -n "$PKG_ROOT" ] && [ -d "$PKG_ROOT" ]; then
-                mkdir -p "$ORIG_LOWER" 2>/dev/null
-                chown media_rw:media_rw "$ORIG_LOWER" 2>/dev/null
-                chmod 770 "$ORIG_LOWER" 2>/dev/null
+                SCORE=0
             else
                 SKIPPED_COUNT=$((SKIPPED_COUNT + 1))
                 continue
@@ -650,52 +629,40 @@ apply_bind_rules() {
         _ORIG_KEY="$(printf '%s' "$ORIG_REL" | tr 'A-Z' 'a-z')"
         if ! grep -Fqx "$_ORIG_KEY" "$SEEN_ORIG_LOW" 2>/dev/null; then
             printf '%s\n' "$_ORIG_KEY" >> "$SEEN_ORIG_LOW"
-            printf '%s|%s\n' "$PUB_REL" "$ORIG_REL" >> "$ACTIVE_LIST"
+            printf '%s|%s|%s\n' "$PUB_REL" "$SCORE" "$ORIG_REL" >> "$CAND_LIST"
+            if ! grep -Fqx "$PUB_REL" "$PUB_LIST" 2>/dev/null; then
+                printf '%s\n' "$PUB_REL" >> "$PUB_LIST"
+            fi
         fi
     done < "$CONF"
 
-    USED_TARGETS="$MODDIR/.used_targets.tmp"
-    : > "$USED_TARGETS"
+    # Pass 2: 每个软件严格 1 对 1 直挂得分最高的唯一主下载目录，绝不在软件文件夹下建子分类！
+    while IFS= read -r PUB_REL || [ -n "$PUB_REL" ]; do
+        [ -z "$PUB_REL" ] && continue
+        BEST_SCORE=-1
+        BEST_ORIG=""
 
-    while IFS= read -r ENTRY || [ -n "$ENTRY" ]; do
-        [ -z "$ENTRY" ] && continue
-        PUB_REL="${ENTRY%%|*}"
-        ORIG_REL="${ENTRY#*|}"
-        ORIG_LOWER="$BASE/$ORIG_REL"
-
-        GROUP_CNT="$(grep -Fc "${PUB_REL}|" "$ACTIVE_LIST" 2>/dev/null || echo 1)"
-
-        if [ "$GROUP_CNT" -le 1 ]; then
-            mount_single_target "$ORIG_LOWER" "$PUB_REL" "$ORIG_REL" "$VERBOSE"
-        else
-            if is_mounted "$BASE/$PUB_REL"; then
-                run_global umount -l "$BASE/$PUB_REL" 2>/dev/null
+        while IFS='|' read -r _P _S _O; do
+            [ "$_P" != "$PUB_REL" ] && continue
+            if [ "$_S" -gt "$BEST_SCORE" ]; then
+                BEST_SCORE="$_S"
+                BEST_ORIG="$_O"
             fi
-            mkdir -p "$BASE/$PUB_REL"
-            chown media_rw:media_rw "$BASE/$PUB_REL" 2>/dev/null
-            chmod 770 "$BASE/$PUB_REL" 2>/dev/null
+        done < "$CAND_LIST"
 
-            # 平铺模式下，在汇总父目录放 .nomedia 防相册重复（不影响原目录与 Download 根目录）
-            if [ "$LAYOUT_MODE" = "1" ] && [ ! -f "$BASE/$PUB_REL/.nomedia" ]; then
-                touch "$BASE/$PUB_REL/.nomedia" 2>/dev/null
-                chown media_rw:media_rw "$BASE/$PUB_REL/.nomedia" 2>/dev/null
-                chmod 660 "$BASE/$PUB_REL/.nomedia" 2>/dev/null
-            fi
+        [ -z "$BEST_ORIG" ] && continue
 
-            SUB_NAME="$(make_sub_label "$ORIG_REL")"
-            CAND_TARGET="$PUB_REL/$SUB_NAME"
-            IDX=2
-            while grep -Fqx "$CAND_TARGET" "$USED_TARGETS" 2>/dev/null; do
-                CAND_TARGET="$PUB_REL/${SUB_NAME}${IDX}"
-                IDX=$((IDX + 1))
-            done
-            printf '%s\n' "$CAND_TARGET" >> "$USED_TARGETS"
-
-            mount_single_target "$ORIG_LOWER" "$CAND_TARGET" "$ORIG_REL" "$VERBOSE"
+        ORIG_LOWER="$BASE/$BEST_ORIG"
+        if [ ! -d "$ORIG_LOWER" ]; then
+            mkdir -p "$ORIG_LOWER" 2>/dev/null
+            chown media_rw:media_rw "$ORIG_LOWER" 2>/dev/null
+            chmod 770 "$ORIG_LOWER" 2>/dev/null
         fi
-    done < "$ACTIVE_LIST"
 
-    rm -f "$ACTIVE_LIST" "$USED_TARGETS" "$SEEN_ORIG_LOW"
+        mount_single_target "$ORIG_LOWER" "$PUB_REL" "$BEST_ORIG" "$VERBOSE"
+    done < "$PUB_LIST"
+
+    rm -f "$CAND_LIST" "$PUB_LIST" "$SEEN_ORIG_LOW"
 
     if [ "$NOMEDIA_NEW" = "1" ] && command -v am >/dev/null 2>&1; then
         am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///storage/emulated/0/$OUT_ROOT" >/dev/null 2>&1
@@ -707,7 +674,7 @@ apply_bind_rules() {
 
     if [ "$VERBOSE" = "1" ]; then
         echo "-----------------------------------------"
-        echo "执行汇总: $SUMMARY (目录模式: LAYOUT_MODE=$LAYOUT_MODE)"
+        echo "执行汇总: $SUMMARY (模式: LAYOUT_MODE=$LAYOUT_MODE，直达无子分类)"
         echo "生效目录根路径: /sdcard/$OUT_ROOT/"
         echo "提示: 手动新增 App 请编辑 $CONF（格式: 软件名|App原目录相对路径）"
     fi

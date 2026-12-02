@@ -6,7 +6,7 @@
 
 [![Android](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Root](https://img.shields.io/badge/Root-KernelSU%20%7C%20APatch%20%7C%20Magisk-orange)](https://kernelsu.org)
-[![Version](https://img.shields.io/badge/Release-v3.3.0-blue)](https://github.com/beichen123-hub/app-download-binder/releases)
+[![Version](https://img.shields.io/badge/Release-v3.4.0-blue)](https://github.com/beichen123-hub/app-download-binder/releases)
 [![Offline](https://img.shields.io/badge/Network-Offline%20Only-brightgreen)](#特性)
 [![License](https://img.shields.io/badge/License-GPL--3.0-lightgrey)](#开源协议与免责声明)
 
@@ -61,19 +61,14 @@
 
 ## 效果示例
 
+以二级收纳模式为例，每个软件直接 1 对 1 映射其主下载目录，点进去直接就是文件，**不在软件文件夹下再套子分类**：
+
 ```text
 /sdcard/Download/应用下载/
-├── 微信/
-│   ├── 文件/        ← Android/data/com.tencent.mm/MicroMsg/Download
-│   ├── 保存/        ← Download/WeiXin
-│   └── 图片视频/    ← Pictures/WeiXin
-├── QQ/              ← Android/data/com.tencent.mobileqq/Tencent/QQfile_recv
-├── 企业微信/
-│   ├── 文件/        ← Android/data/com.tencent.wework/files/filecache/<账号ID>
-│   └── 图片视频/    ← DCIM/WeixinWork
-├── Telegram/
-│   ├── 文件/        ← Android/data/org.telegram.messenger/files/Telegram/Telegram Files
-│   └── 文档/        ← Android/data/org.telegram.messenger/files/Telegram/Telegram Documents
+├── 微信/          ← 自动择优直挂 MicroMsg/Download 或 Download/WeiXin
+├── QQ/            ← Android/data/com.tencent.mobileqq/Tencent/QQfile_recv
+├── 企业微信/      ← 自动识别并直挂 filecache/<账号ID> 或 files/download
+├── Telegram/      ← 自动择优直挂 Telegram Files / Telegram Documents
 ├── 夸克/
 ├── 百度网盘/
 └── ...
@@ -101,7 +96,7 @@
 - 已获取 Root 权限（KernelSU / KernelSU Next / APatch / Magisk）
 
 ### 安装步骤
-1. 前往 [Releases](https://github.com/beichen123-hub/app-download-binder/releases) 下载最新版 `App-Download-Binder_v3.3.0.zip`。
+1. 前往 [Releases](https://github.com/beichen123-hub/app-download-binder/releases) 下载最新版 `App-Download-Binder_v3.4.0.zip`。
 2. 在 **KernelSU / APatch / Magisk** 模块页选择压缩包刷入：
    - **步骤 1（风险确认）**：按 **音量上键 (+)** 确认继续，按 **音量下键 (-)** 取消；
    - **步骤 2（目录层级选择）**：按 **音量上键 (+)** 选择收纳在 `Download/应用下载/` 下（再选二级收纳或三级分类），按 **音量下键 (-)** 选择一级平铺在 `Download/<软件名>/`；

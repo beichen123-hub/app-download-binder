@@ -2,7 +2,7 @@
 MODDIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "========================================="
-echo "  App Download Binder v3.3.0"
+echo "  App Download Binder v3.4.0"
 echo "  作者: KrisWu & Antigravity"
 echo "========================================="
 

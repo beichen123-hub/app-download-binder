@@ -17,7 +17,7 @@ case "$1" in
 esac
 
 echo "========================================="
-echo "  全机 App 真实存储路径扫描器 (v3.3.0)"
+echo "  全机 App 真实存储路径扫描器 (v3.4.0)"
 echo "  作者: KrisWu & Antigravity"
 echo "========================================="
 echo "[1/3] 正在扫描 Android/data 第三方应用..."
@@ -111,14 +111,13 @@ if [ -d "$DATA_ROOT" ]; then
 fi
 echo "  已扫描 ${SCANNED_PKGS} 个第三方应用。"
 
-echo "[2/3] 正在扫描公共存储目录 (Download / DCIM / Pictures)..."
-for PUB_PARENT in "Download" "DCIM" "Pictures"; do
-    P_FULL="$BASE/$PUB_PARENT"
-    [ ! -d "$P_FULL" ] && continue
+echo "[2/3] 正在扫描公共下载目录 (Download)..."
+P_FULL="$BASE/Download"
+if [ -d "$P_FULL" ]; then
     for SUB in "$P_FULL"/*; do
         [ ! -d "$SUB" ] && continue
         SNAME="${SUB##*/}"
-        _SUB_REL="$PUB_PARENT/$SNAME"
+        _SUB_REL="Download/$SNAME"
         case "$_SUB_REL" in
             Download/应用下载|Download/app|Download/App|*/.*) continue ;;
         esac
@@ -131,7 +130,7 @@ for PUB_PARENT in "Download" "DCIM" "Pictures"; do
             printf '%s|%s|%s|%s\n' "$CNT" "$APP_LABEL" "$_SUB_REL" "$SAMPLE" >> "$TMP_HITS"
         fi
     done
-done
+fi
 
 echo "[3/3] 正在生成报告..."
 {

@@ -4,14 +4,12 @@
 # 格式: 统一软件名|原相对路径 (所有同软件路径均已合并归拢，且排除缓存/日志/缩略图)
 微信|Android/data/com.tencent.mm/MicroMsg/Download
 微信|Download/WeiXin
-微信|Pictures/WeiXin
 微信|Android/data/com.tencent.mm/sdcard/tencent/MicroMsg/Download
 QQ|Android/data/com.tencent.mobileqq/Tencent/QQfile_recv
 QQ|Download/QQ
 QQ|Android/data/com.tencent.mobileqq/sdcard/tencent/QQfile_recv
 TIM|Android/data/com.tencent.tim/Tencent/TIMfile_recv
 TIM|Android/data/com.tencent.tim/sdcard/Tencent/TIMfile_recv
-企业微信|DCIM/WeiXinWork
 企业微信|Android/data/com.tencent.wework/files/download
 企业微信|Download/WeCom
 Telegram|Android/data/org.telegram.messenger/files/Telegram/Telegram Files
