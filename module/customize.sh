@@ -1,7 +1,7 @@
 #!/system/bin/sh
 
 ui_print "========================================="
-ui_print "  App Download Binder v3.4.0"
+ui_print "  App Download Binder v3.4.1"
 ui_print "  作者: KrisWu & Antigravity"
 ui_print "  适配: KernelSU / APatch / Magisk"
 ui_print "========================================="
@@ -36,7 +36,7 @@ ui_print "【步骤 1/3：重要警告 / 安装前请确认】"
 ui_print "1. 本模块使用 mount --bind 底层映射，不复制、不双倍占空间。"
 ui_print "2. 映射目录与原目录指向同一份文件：在映射文件夹中删除文件"
 ui_print "   会同步删除 App 原目录里的文件，请谨慎操作！"
-ui_print "3. 覆盖更新或卸载时会自动安全解除挂载并清理映射目录，绝不误删原文件。"
+ui_print "3. 覆盖更新后请重启；新版本不会遍历删除公共下载目录。"
 ui_print ""
 ui_print ">>> 按【音量上键 (+)】确认继续安装"
 ui_print ">>> 按【音量下键 (-)】取消安装"
@@ -88,29 +88,18 @@ else
 fi
 
 ui_print ""
-ui_print "- 正在安全清理旧版本残留的映射目录（绝不删原文件）..."
+ui_print "- 正在初始化新版规则；不在安装期间操作公共下载目录..."
 MODDIR="$MODPATH"
 . "$MODPATH/common.sh"
 
-# 先用旧模块的 mounted_paths.list 精准清理旧挂载点（兼容从一级/二级/三级任意模式切换）
-OLD_MLIST="/data/adb/modules/app_download_binder/mounted_paths.list"
-if [ -f "$OLD_MLIST" ]; then
-    MOUNTED_LIST="$OLD_MLIST"
-    unmount_recorded_paths
-    MOUNTED_LIST="$MODDIR/mounted_paths.list"
-fi
-safe_unmount_and_clean_root "Download/app"
-safe_unmount_and_clean_root "Download/App"
-safe_unmount_and_clean_root "Download/应用下载"
-
-for _OLD_NAME in "微信" "QQ" "企业微信" "Telegram"; do
-    _OLD_D="$BASE/Download/$_OLD_NAME"
-    if [ -d "$_OLD_D" ] && is_mounted "$_OLD_D"; then
-        run_global umount -l "$_OLD_D" 2>/dev/null
-        safe_remove_empty_mountpoint "$_OLD_D"
+# 保留路径记录，等重启并解锁后再由新版确认归属或清理空壳。
+for _RECORD in mounted_paths.list created_parents.list; do
+    _OLD_RECORD="/data/adb/modules/app_download_binder/$_RECORD"
+    _NEW_RECORD="$MODPATH/$_RECORD"
+    if [ -f "$_OLD_RECORD" ] && [ ! -L "$_OLD_RECORD" ] && [ "$_OLD_RECORD" != "$_NEW_RECORD" ]; then
+        cp "$_OLD_RECORD" "$_NEW_RECORD" && chmod 600 "$_NEW_RECORD"
     fi
 done
-rm -f "$BASE/Download/AppBindRules.conf" 2>/dev/null
 
 # 写入配置并应用本次选择的 LAYOUT_MODE
 sed "s|^LAYOUT_MODE=.*|LAYOUT_MODE=$CHOSEN_LAYOUT|" "$MODPATH/default_rules.conf" > "$MODPATH/rules.conf"
@@ -121,7 +110,12 @@ if [ -s "$OLD_CONF" ]; then
         _L="$(printf '%s' "$_RAW" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
         [ -z "$_L" ] && continue
         case "$_L" in
-            \#*|LAYOUT_MODE=*|AUTO_SCAN=*|SCAN_INTERVAL_HOURS=*|SKIP_EMPTY=*) continue ;;
+            AUTO_SCAN=0|AUTO_SCAN=1) printf '%s\n' "$_L" >> "$MODPATH/rules.conf"; continue ;;
+            SCAN_INTERVAL_HOURS=*)
+                _HOURS="${_L#*=}"
+                case "$_HOURS" in ''|*[!0-9]*) ;; *) [ "$_HOURS" -ge 1 ] 2>/dev/null && printf '%s\n' "$_L" >> "$MODPATH/rules.conf" ;; esac
+                continue ;;
+            \#*|LAYOUT_MODE=*|AUTO_SCAN=*|SKIP_EMPTY=*) continue ;;
         esac
         _P="${_L%%|*}"
         _O="${_L#*|}"
@@ -166,4 +160,4 @@ case "$CHOSEN_LAYOUT" in
     3) ui_print "- 当前模式: 三级分类 -> /sdcard/Download/应用下载/<分类>/<软件名>/" ;;
     *) ui_print "- 当前模式: 二级收纳 -> /sdcard/Download/应用下载/<软件名>/" ;;
 esac
-ui_print "- 重启手机并在解锁桌面后约 3 秒即会自动生成全部文件夹！"
+ui_print "- 重启并解锁后检查实际映射；没有有效下载内容的应用不会创建入口。"

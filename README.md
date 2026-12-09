@@ -6,7 +6,7 @@
 
 [![Android](https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Root](https://img.shields.io/badge/Root-KernelSU%20%7C%20APatch%20%7C%20Magisk-orange)](https://kernelsu.org)
-[![Version](https://img.shields.io/badge/Release-v3.4.0-blue)](https://github.com/beichen123-hub/app-download-binder/releases)
+[![Version](https://img.shields.io/badge/Version-v3.4.1-blue)](https://github.com/beichen123-hub/app-download-binder/releases)
 [![Offline](https://img.shields.io/badge/Network-Offline%20Only-brightgreen)](#特性)
 [![License](https://img.shields.io/badge/License-GPL--3.0-lightgrey)](#开源协议与免责声明)
 
@@ -44,18 +44,17 @@
 ## 特性
 
 - **零额外存储占用**：基于 Linux `mount --bind` 实时映射，源目录与目标目录指向同一份物理数据，不进行任何文件复制或剪贴。
-- **一软件一中文文件夹**：内置大小写不敏感的名称归一化与去重机制，同一软件的多条路径自动归拢至单一中文目录，自动拦截 `com.xxx.xxx` 原始包名目录。
-- **严格过滤非下载内容**：自动排除 `cache`、`thumbnails`、`log`、`tmp`、`update`、`upgrade`、系统相册及录屏等干扰目录；Telegram 仅映射 `Telegram Files` 与 `Telegram Documents`，不暴露聊天图片缓存与缩略图。
+- **同一软件只提供一个入口**：已有 `Download/mishare` 等原生下载目录时，保留原目录，不额外创建中文别名。否则从符合规则的源目录中选一个，不合并多处文件。
+- **优先展示已完成的下载**：不映射空目录或可识别的日志、缓存、临时文件目录。绑定挂载不能隐藏单个文件；混有非下载内容的源会被跳过，而不是改动原文件。按文件名筛选不能保证所有文件都能打开，也不能即时拦截挂载后新增的内容。
 - **纯本地零联网**：无任何云端轮询或后台耗电任务；内置 **235 条开源纯下载规则库**（覆盖 104 个常见应用，含开启存储隔离后的 `sdcard/` 路径），并支持每天低功耗定时检测新增应用。
 - **刷入音量键三步交互（支持 3 种目录层级自选）**：
   1. 风险提示确认（音量+ 继续 / 音量- 取消）；
-  2. **目录层级结构自选**（可随时在 `rules.conf` 修改 `LAYOUT_MODE`）：
+  2. **目录层级结构自选**（可在 `rules.conf` 修改 `LAYOUT_MODE`）：
      - **一级平铺（`LAYOUT_MODE=1`）**：`/sdcard/Download/<软件名>/`（少点一层）；
      - **二级收纳（`LAYOUT_MODE=2`，推荐）**：`/sdcard/Download/应用下载/<软件名>/`；
      - **三级分类（`LAYOUT_MODE=3`）**：`/sdcard/Download/应用下载/<分类>/<软件名>/`（自动按社交办公、网盘传输、浏览器、影音图片、购物生活、下载工具、其他应用归类）；
   3. 规则范围自选（音量+ 全自动扫描 / 音量- 标准 235 条开源规则库）。
-- **自动防相册重复（`.nomedia`）**：在 `/sdcard/Download/应用下载/` 总目录自动放置 `.nomedia`，防止系统相册重复扫出两份一样的照片和视频（原 `Pictures/` 与 `DCIM/` 相册显示与文件管理器浏览均不受影响）。
-- **目录整洁与安全清理**：配置与日志完全收纳于模块目录 `/data/adb/modules/app_download_binder/`，不在普通存储中留下杂文件；覆盖升级与卸载时自动安全解除挂载并清理空挂载点，绝不误删原文件。
+- **只清理模块记录的空入口**：配置与日志保存在模块目录 `/data/adb/modules/app_download_binder/`。升级不遍历公共下载目录；不会为整理入口而删除原下载文件。
 
 ---
 
@@ -65,9 +64,9 @@
 
 ```text
 /sdcard/Download/应用下载/
-├── 微信/          ← 自动择优直挂 MicroMsg/Download 或 Download/WeiXin
+├── 微信/          ← 没有已有公共目录时映射一个合格的下载目录
 ├── QQ/            ← Android/data/com.tencent.mobileqq/Tencent/QQfile_recv
-├── 企业微信/      ← 自动识别并直挂 filecache/<账号ID> 或 files/download
+├── 企业微信/      ← 使用 files/download，不扫描账号缓存
 ├── Telegram/      ← 自动择优直挂 Telegram Files / Telegram Documents
 ├── 夸克/
 ├── 百度网盘/
@@ -84,24 +83,28 @@
    所有 `mount` / `umount` 操作均通过 `nsenter -t 1 -m` 在全局命名空间执行，确保无论是在开机阶段、KernelSU 模块页「操作 / Action」还是 MT 管理器中运行，挂载均对全系统持久生效且不受 KernelSU App Umount 机制影响。
 3. **解锁后就绪检测**
    `service.sh` 开机后持续等待 `sys.boot_completed=1` 且 `/storage/emulated/0/Android/` 可成功创建测试文件（确保 FBE 已解锁且 FUSE 完全就绪），再延迟 3 秒执行挂载，避免开机过早挂载失效。
-4. **两阶段合并归类 & 安全卸载**
-   挂载前先对有效规则按软件名分组：单源目录直接挂载为 `/sdcard/Download/应用下载/<软件名>`，多源目录自动归拢到 `<软件名>/` 下的清晰子目录。更新或卸载时先 `umount -l`，校验 `! is_mounted` 后仅用 `rmdir` 删除空挂载点，杜绝误删数据风险。
+4. **单源映射与有记录的清理**
+   有效规则按软件分组，每个软件至多挂载一个源目录。卸载只处理模块记录和能确认归属的挂载，不递归清理公共目录。
 
 ---
 
 ## 安装指南
+
+本次变更和覆盖升级注意事项见 [更新说明](CHANGELOG.md)。
 
 ### 环境要求
 - Android 11 及以上（推荐 Android 12–16）
 - 已获取 Root 权限（KernelSU / KernelSU Next / APatch / Magisk）
 
 ### 安装步骤
-1. 前往 [Releases](https://github.com/beichen123-hub/app-download-binder/releases) 下载最新版 `App-Download-Binder_v3.4.0.zip`。
+1. 使用对应版本的 `App-Download-Binder_*.zip` 模块包。公开发布的版本见 [Releases](https://github.com/beichen123-hub/app-download-binder/releases)。
 2. 在 **KernelSU / APatch / Magisk** 模块页选择压缩包刷入：
    - **步骤 1（风险确认）**：按 **音量上键 (+)** 确认继续，按 **音量下键 (-)** 取消；
    - **步骤 2（目录层级选择）**：按 **音量上键 (+)** 选择收纳在 `Download/应用下载/` 下（再选二级收纳或三级分类），按 **音量下键 (-)** 选择一级平铺在 `Download/<软件名>/`；
    - **步骤 3（规则模式选择）**：按 **音量上键 (+)** 全自动扫描模式，按 **音量下键 (-)** 标准规则库模式。
 3. **重启手机**并解锁进入桌面，等待约 3 秒后打开文件管理器进入 `Download/应用下载/` 即可查看。
+
+从旧版升级时，在现有 Root 管理器中直接覆盖安装，再重启解锁；不要先在文件管理器中递归删除旧映射。旧版没有记录、无法核实归属，或仍有内容的目录不会被强行删除。
 
 ---
 
@@ -128,7 +131,7 @@ SCAN_INTERVAL_HOURS=24
 Download/应用下载/我的软件|Android/data/com.example.app/files/Download
 ```
 
-- **同一软件合并**：为同一个软件的多条路径填写相同的左边目录即可自动归拢；
+- **同一软件有多个候选源**：为它们填写相同的左边目录，模块会选一个合格的源，不合并文件；
 - **屏蔽某条规则**：在行首添加 `#` 注释，后续定时扫描将永久跳过该路径；
 - **立即生效**：保存后在 MT 管理器以 Root 权限运行 `一键扫描并重载挂载.sh`，或在 KernelSU 模块页点击 **操作 / Action**。
 

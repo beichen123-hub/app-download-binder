@@ -105,25 +105,57 @@ is_mounted() {
     run_global grep -Fq " $TARGET_ESC " /proc/mounts 2>/dev/null
 }
 
-count_user_files() {
-    [ ! -d "$1" ] && echo 0 && return
-    _CNT=0
-    for _F in "$1"/*; do
-        [ ! -e "$_F" ] && continue
-        _NAME="$(basename "$_F")"
-        case "$_NAME" in
-            .*|*.log|*.LOG|*.tmp|*.TMP|*.temp|*.TEMP|*.bak|*.cache|*.thumb|*.thumbs|*.db|*.db-*|*.journal|*.lock|cache|Cache|CACHE|log|logs|Log|Logs|LOG|tmp|temp|Temp|TMP|thumb|thumbs|thumbnail|thumbnails|Thumbnails)
-                continue
-                ;;
+# A bind exposes the entire tree. A mixed/unknown tree is never a clean candidate.
+count_user_files() (
+    [ -d "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && [ -x "$1" ] || { echo 0; return; }
+    depth=${2:-0}
+    [ "$depth" -lt 16 ] || { echo 0; return 1; }
+    total=0
+    for item in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        if [ -L "$item" ]; then echo 0; return 1; fi
+        [ -e "$item" ] || continue
+        name="$(printf '%s' "${item##*/}" | tr 'A-Z' 'a-z')"
+        # .nomedia is a standard media-scanner marker, not a user download.
+        if [ "$name" = .nomedia ] && [ -f "$item" ]; then continue; fi
+        case "$name" in .*|cache|caches|log|logs|tmp|temp|thumbnails|thumbs) echo 0; return 1 ;; esac
+        if [ -d "$item" ]; then
+            n="$(count_user_files "$item" "$((depth + 1))")" || { echo 0; return 1; }
+            total=$((total+n)); continue
+        fi
+        [ -f "$item" ] && [ -r "$item" ] && [ -s "$item" ] || { echo 0; return 1; }
+        case "$name" in
+            *.pdf|*.txt|*.md|*.csv|*.doc|*.docx|*.xls|*.xlsx|*.ppt|*.pptx|*.odt|*.ods|*.odp|*.rtf|*.epub|*.mobi|*.jpg|*.jpeg|*.png|*.gif|*.webp|*.bmp|*.heic|*.heif|*.avif|*.tif|*.tiff|*.svg|*.mp3|*.m4a|*.aac|*.flac|*.wav|*.ogg|*.opus|*.mp4|*.m4v|*.mkv|*.mov|*.avi|*.webm|*.m4b|*.srt|*.ass|*.zip|*.7z|*.rar|*.gz|*.tar|*.bz2|*.xz|*.apk|*.apks|*.xapk|*.iso|*.torrent) total=$((total+1)) ;;
+            *) echo 0; return 1 ;;
         esac
-        _CNT=$((_CNT + 1))
     done
-    echo "$_CNT"
-}
-
+    echo "$total"
+)
 dir_has_user_files() {
     [ "$(count_user_files "$1")" -gt 0 ]
 }
+
+safe_rel() {
+    case "/$1/" in *'/../'*|*'/./'*|*'//'*|*'|'*|*'\'*|*'
+'*) return 1 ;; esac
+    return 0
+}
+safe_under() (
+    safe_rel "$2" || return 1
+    canonical="$(readlink -f "$1/$2")" || return 1
+    [ "$canonical" = "$1/$2" ]
+)
+has_native_download() (
+    app="$(normalize_app_name "$1")"
+    if [ -n "${NATIVE_LIST:-}" ] && [ -f "$NATIVE_LIST" ]; then
+        grep -Fxq -- "$app" "$NATIVE_LIST"; return
+    fi
+    for d in "$BASE/Download"/*; do
+        case "${d##*/}" in 应用下载|App|app) continue ;; esac
+        [ -d "$d" ] && [ ! -L "$d" ] && ! is_mounted "$d" || continue
+        [ "$(normalize_app_name "${d##*/}")" = "$app" ] && return 0
+    done
+    return 1
+)
 
 # 判断是否属于缓存、日志、缩略图、更新包或系统相册（Pictures/DCIM）等非纯下载路径
 is_junk_path() {
@@ -132,9 +164,7 @@ is_junk_path() {
         *cache*|*log*|*thumb*|*temp*|*/tmp*|*sticker*|*avatar*|*emoji*|*voice*|\
         *update*|*upgrade*|*preprocess*|*/asr*|*taolive*|*theme*|*patch*|*plugin*|*webview*|\
         pictures/*|dcim/*)
-            case "$_LOWER" in
-                android/data/com.tencent.wework/files/filecache/*) return 1 ;;
-            esac
+
             return 0
             ;;
         *)
@@ -246,10 +276,7 @@ resolve_pub_rel() {
             _NAME="${_RAW_LEFT#Download/}"
             _NAME="${_NAME%%/*}"
             ;;
-        */*)
-            echo "$_RAW_LEFT"
-            return
-            ;;
+        */*) _NAME="${_RAW_LEFT##*/}" ;;
         *)
             _NAME="$_RAW_LEFT"
             ;;
@@ -378,20 +405,6 @@ scan_new_apps() {
         done < "$BUILTIN_DB"
     fi
 
-    WECOM_FC="$BASE/Android/data/com.tencent.wework/files/filecache"
-    if [ -d "$WECOM_FC" ]; then
-        for _WID in "$WECOM_FC"/*; do
-            [ ! -d "$_WID" ] && continue
-            _WNAME="$(basename "$_WID")"
-            case "$_WNAME" in
-                ''|*[!0-9]*) continue ;;
-                *)
-                    append_auto_rule "企业微信" "Android/data/com.tencent.wework/files/filecache/$_WNAME" "$VERBOSE"
-                    ;;
-            esac
-        done
-    fi
-
     DATA_ROOT="$BASE/Android/data"
     if [ -d "$DATA_ROOT" ]; then
         for PKG_PATH in "$DATA_ROOT"/*; do
@@ -429,105 +442,98 @@ safe_remove_empty_mountpoint() {
     fi
 }
 
-safe_unmount_and_clean_root() {
-    ROOT_REL="$1"
-    case "$ROOT_REL" in
-        Download|download|""|/) return ;;
-    esac
-    ROOT_LOWER="$BASE/$ROOT_REL"
-    ROOT_FUSE="$FUSE_BASE/$ROOT_REL"
+# Older cleanup recursively walked user-owned folders. Never sweep a public tree.
+safe_unmount_and_clean_root() { :; }
 
-    if [ -d "$ROOT_FUSE" ]; then
-        find "$ROOT_FUSE" -depth -type d 2>/dev/null | while IFS= read -r _FD; do
-            is_mounted "$_FD" && run_global umount -l "$_FD" 2>/dev/null
-        done
-    fi
-
-    if [ -d "$ROOT_LOWER" ]; then
-        find "$ROOT_LOWER" -depth -type d 2>/dev/null | while IFS= read -r _D; do
-            is_mounted "$_D" && run_global umount -l "$_D" 2>/dev/null
-            if [ -d "$_D" ] && ! is_mounted "$_D"; then
-                rm -f "$_D/.nomedia" "$_D/AppBindRules.conf" 2>/dev/null
-                rmdir "$_D" 2>/dev/null
-            fi
-        done
-    fi
-}
-
-unmount_recorded_paths() {
-    [ ! -f "$MOUNTED_LIST" ] && return
-    while IFS= read -r _MREL || [ -n "$_MREL" ]; do
-        [ -z "$_MREL" ] && continue
-        _ML="$BASE/$_MREL"
-        _MF="$FUSE_BASE/$_MREL"
-        is_mounted "$_MF" && run_global umount -l "$_MF" 2>/dev/null
-        is_mounted "$_ML" && run_global umount -l "$_ML" 2>/dev/null
-        safe_remove_empty_mountpoint "$_ML"
-
-        _PARENT="$(dirname "$_MREL")"
-        case "$_PARENT" in
-            Download|download|"."|"/") ;;
-            *)
-                _PL="$BASE/$_PARENT"
-                if [ -d "$_PL" ] && ! is_mounted "$_PL"; then
-                    rm -f "$_PL/.nomedia" 2>/dev/null
-                    rmdir "$_PL" 2>/dev/null
-                fi
-                ;;
-        esac
+same_bind() (
+    a="$(run_global stat -Lc '%d:%i' "$1" 2>/dev/null)" || return 1
+    b="$(run_global stat -Lc '%d:%i' "$2" 2>/dev/null)" || return 1
+    [ -n "$a" ] && [ "$a" = "$b" ]
+)
+unmount_recorded_paths() (
+    [ -f "$MOUNTED_LIST" ] || return 0
+    keep="$MOUNTED_LIST.keep.$$"
+    : > "$keep" || return 1
+    while IFS='|' read -r rel src extra || [ -n "$rel" ]; do
+        case "$rel" in Download/*) ;; *) continue ;; esac
+        [ -z "$extra" ] && safe_under "$BASE" "$rel" || continue
+        lower="$BASE/$rel"; upper="$FUSE_BASE/$rel"
+        # Legacy records have no source: never detach an unverifiable live mount.
+        if [ -n "$src" ] && safe_under "$BASE" "$src"; then
+            for path in "$upper" "$lower"; do
+                is_mounted "$path" && same_bind "$path" "$BASE/$src" && run_global umount "$path" 2>/dev/null
+            done
+        fi
+        if is_mounted "$lower" || is_mounted "$upper"; then
+            if [ -n "$src" ]; then printf '%s|%s\n' "$rel" "$src"; else printf '%s\n' "$rel"; fi >> "$keep"
+        else
+            rmdir "$lower" 2>/dev/null || :
+        fi
     done < "$MOUNTED_LIST"
-    rm -f "$MOUNTED_LIST"
-}
+    mv "$keep" "$MOUNTED_LIST"
+)
 
 record_mounted_path() {
-    if ! grep -Fqx "$1" "$MOUNTED_LIST" 2>/dev/null; then
-        printf '%s\n' "$1" >> "$MOUNTED_LIST"
-    fi
+    printf '%s|%s\n' "$1" "$2" >> "$MOUNTED_LIST"
 }
-
+# Create only missing ancestors; record them for empty-only cleanup on next reload.
+make_parent() (
+    p="$1"
+    case "$p" in "$BASE/Download"|"$BASE/Download/"*) ;; *) return 1 ;; esac
+    case "$p" in "$BASE/Download") [ -d "$p" ] && [ ! -L "$p" ]; return ;; esac
+    if [ -d "$p" ]; then safe_under "$BASE" "${p#"$BASE/"}"; return; fi
+    make_parent "${p%/*}" || return 1
+    mkdir "$p" || return 1
+    printf '%s\n' "${p#"$BASE/"}" >> "$MODDIR/created_parents.list"
+)
+clean_parents() (
+    file="$MODDIR/created_parents.list"
+    [ -s "$file" ] || return 0
+    tmp="$file.keep.$$"
+    : > "$tmp" || return 1
+    sort -ru "$file" | while IFS= read -r rel; do
+        case "$rel" in Download/*) ;; *) continue ;; esac
+        safe_under "$BASE" "$rel" || continue
+        [ -d "$BASE/$rel" ] || continue
+        if is_mounted "$BASE/$rel" || ! rmdir "$BASE/$rel" 2>/dev/null; then printf '%s\n' "$rel" >> "$tmp"; fi
+    done
+    mv "$tmp" "$file"
+)
 mount_single_target() {
-    ORIG_LOWER="$1"
-    TARGET_REL="$2"
-    ORIG_REL="$3"
-    VERBOSE="$4"
-
-    TARGET_LOWER="$BASE/$TARGET_REL"
-    TARGET_FUSE="$FUSE_BASE/$TARGET_REL"
-    F_CNT="$(count_user_files "$ORIG_LOWER")"
-
-    if is_mounted "$TARGET_LOWER"; then
-        record_mounted_path "$TARGET_REL"
-        log_msg "[已挂载] $TARGET_REL <- $ORIG_REL (文件数: $F_CNT)"
-        [ "$VERBOSE" = "1" ] && echo "[已生效] $TARGET_REL (文件数: $F_CNT)"
-        MOUNTED_COUNT=$((MOUNTED_COUNT + 1))
-        return 0
+    ORIG_LOWER="$1"; TARGET_REL="$2"; ORIG_REL="$3"; VERBOSE="$4"
+    TARGET_LOWER="$BASE/$TARGET_REL"; TARGET_FUSE="$FUSE_BASE/$TARGET_REL"
+    # Never cover, chmod, or claim an existing directory, even when it is empty.
+    if [ -e "$TARGET_LOWER" ] || [ -L "$TARGET_LOWER" ] || is_mounted "$TARGET_FUSE"; then
+        SKIPPED_COUNT=$((SKIPPED_COUNT+1)); return 0
     fi
-
-    mkdir -p "$TARGET_LOWER"
-    chown media_rw:media_rw "$TARGET_LOWER" 2>/dev/null
-    chmod 770 "$TARGET_LOWER" 2>/dev/null
-
-    ERR_OUT="$(run_global mount --bind "$ORIG_LOWER" "$TARGET_LOWER" 2>&1)"
-    if [ $? -eq 0 ]; then
-        record_mounted_path "$TARGET_REL"
-        if [ "$USE_FUSE" = "0" ] && [ -d "$FUSE_BASE" ] && ! is_mounted "$TARGET_FUSE"; then
-            mkdir -p "$TARGET_FUSE" 2>/dev/null
-            run_global mount --bind "$ORIG_LOWER" "$TARGET_FUSE" 2>/dev/null
+    make_parent "${TARGET_LOWER%/*}" && safe_under "$BASE" "${TARGET_REL%/*}" &&
+        mkdir "$TARGET_LOWER" || { FAILED_COUNT=$((FAILED_COUNT+1)); return 1; }
+    if ! run_global mount --bind "$ORIG_LOWER" "$TARGET_LOWER"; then
+        rmdir "$TARGET_LOWER" 2>/dev/null
+        FAILED_COUNT=$((FAILED_COUNT+1)); return 1
+    fi
+    record_mounted_path "$TARGET_REL" "$ORIG_REL"
+    if [ "$USE_FUSE" = 0 ] && [ -d "$FUSE_BASE" ] && ! is_mounted "$TARGET_FUSE"; then
+        if ! run_global mount --bind "$ORIG_LOWER" "$TARGET_FUSE"; then
+            if same_bind "$TARGET_LOWER" "$ORIG_LOWER" && run_global umount "$TARGET_LOWER" 2>/dev/null; then rmdir "$TARGET_LOWER" 2>/dev/null; fi
+            FAILED_COUNT=$((FAILED_COUNT+1)); log_msg "[失败] 用户存储入口 $TARGET_REL"; return 1
         fi
-        log_msg "[成功] $TARGET_REL <- $ORIG_REL (文件数: $F_CNT)"
-        [ "$VERBOSE" = "1" ] && echo "[成功]   $TARGET_REL <- $ORIG_REL (文件数: $F_CNT)"
-        MOUNTED_COUNT=$((MOUNTED_COUNT + 1))
-        return 0
-    else
-        safe_remove_empty_mountpoint "$TARGET_LOWER"
-        log_msg "[失败] $TARGET_REL <- $ORIG_REL | 原因: $ERR_OUT"
-        [ "$VERBOSE" = "1" ] && echo "[失败]   $TARGET_REL | 原因: $ERR_OUT"
-        FAILED_COUNT=$((FAILED_COUNT + 1))
-        return 1
     fi
+    log_msg "[成功] $TARGET_REL <- $ORIG_REL"
+    MOUNTED_COUNT=$((MOUNTED_COUNT+1))
 }
 
-apply_bind_rules() {
+# Advisory locks are released by the kernel, including after an interrupted scan.
+with_bind_lock() (
+    exec 9>"$MODDIR/.bind.lock" || return 1
+    if command -v flock >/dev/null 2>&1; then flock -n 9
+    elif command -v busybox >/dev/null 2>&1; then busybox flock -n 9
+    else log_msg "[跳过] 缺少 flock，不能安全更新挂载"; return 1
+    fi || { log_msg "[跳过] 另一挂载操作正在执行"; return 1; }
+    "$@"
+)
+apply_bind_rules() { with_bind_lock apply_bind_rules_locked "$@"; }
+apply_bind_rules_locked() {
     VERBOSE="$1"
     load_settings
     trim_log
@@ -535,18 +541,17 @@ apply_bind_rules() {
     USE_FUSE=0
     is_fuse_storage && USE_FUSE=1
 
-    mkdir -p "$BASE/$OUT_ROOT"
-    chown media_rw:media_rw "$BASE/$OUT_ROOT" 2>/dev/null
-    chmod 770 "$BASE/$OUT_ROOT" 2>/dev/null
-
-    # 二级/三级模式下，在总目录 Download/应用下载/.nomedia 放置 .nomedia 防止相册重复
-    NOMEDIA_NEW=0
-    if [ "$LAYOUT_MODE" != "1" ] && [ ! -f "$BASE/$OUT_ROOT/.nomedia" ]; then
-        touch "$BASE/$OUT_ROOT/.nomedia" 2>/dev/null
-        chown media_rw:media_rw "$BASE/$OUT_ROOT/.nomedia" 2>/dev/null
-        chmod 660 "$BASE/$OUT_ROOT/.nomedia" 2>/dev/null
-        NOMEDIA_NEW=1
-    fi
+    # Reconcile old module-owned entries before checking native folders.
+    unmount_recorded_paths || return 1
+    clean_parents
+    [ -d "$BASE/Download" ] && [ ! -L "$BASE/Download" ] || return 1
+    NATIVE_LIST="$MODDIR/.native_dirs.$$"
+    : > "$NATIVE_LIST" || return 1
+    for native in "$BASE/Download"/*; do
+        case "${native##*/}" in 应用下载|App|app) continue ;; esac
+        [ -d "$native" ] && [ ! -L "$native" ] && ! is_mounted "$native" || continue
+        normalize_app_name "${native##*/}" >> "$NATIVE_LIST"
+    done
 
     log_msg "开始应用规则 (LAYOUT_MODE=$LAYOUT_MODE, OUT_ROOT=$OUT_ROOT, 一软件一直达)"
 
@@ -577,8 +582,8 @@ apply_bind_rules() {
             continue
         fi
 
-        RAW_LEFT="$(printf '%s' "$RAW_LEFT" | sed 's|^/*||;s|/*$||')"
-        ORIG_REL="$(printf '%s' "$ORIG_REL" | sed 's|^/*||;s|/*$||')"
+        safe_rel "$RAW_LEFT" && safe_rel "$ORIG_REL" && safe_under "$BASE" "$ORIG_REL" || continue
+        is_junk_path "$ORIG_REL" && continue
 
         PUB_REL="$(resolve_pub_rel "$RAW_LEFT")"
         _FINAL_APP="${PUB_REL##*/}"
@@ -588,6 +593,7 @@ apply_bind_rules() {
             continue
         fi
 
+        has_native_download "$_FINAL_APP" && { SKIPPED_COUNT=$((SKIPPED_COUNT+1)); continue; }
         PUB_LOWER="$BASE/$PUB_REL"
         ORIG_LOWER="$BASE/$ORIG_REL"
 
@@ -607,24 +613,8 @@ apply_bind_rules() {
                 ;;
         esac
 
-        # 计算候选分值：目录存在且有文件 => 1000 + 文件数；目录存在但空 => 1；目录不存在但 App 已安装 => 0
-        SCORE=-1
-        if [ -d "$ORIG_LOWER" ]; then
-            _FC="$(count_user_files "$ORIG_LOWER")"
-            if [ "$_FC" -gt 0 ]; then
-                SCORE=$((1000 + _FC))
-            else
-                SCORE=1
-            fi
-        else
-            PKG_ROOT="$(extract_pkg_root "$ORIG_REL")"
-            if [ -n "$PKG_ROOT" ] && [ -d "$PKG_ROOT" ]; then
-                SCORE=0
-            else
-                SKIPPED_COUNT=$((SKIPPED_COUNT + 1))
-                continue
-            fi
-        fi
+        SCORE="$(count_user_files "$ORIG_LOWER")"
+        [ "$SCORE" -gt 0 ] || { SKIPPED_COUNT=$((SKIPPED_COUNT+1)); continue; }
 
         _ORIG_KEY="$(printf '%s' "$ORIG_REL" | tr 'A-Z' 'a-z')"
         if ! grep -Fqx "$_ORIG_KEY" "$SEEN_ORIG_LOW" 2>/dev/null; then
@@ -653,20 +643,15 @@ apply_bind_rules() {
         [ -z "$BEST_ORIG" ] && continue
 
         ORIG_LOWER="$BASE/$BEST_ORIG"
-        if [ ! -d "$ORIG_LOWER" ]; then
-            mkdir -p "$ORIG_LOWER" 2>/dev/null
-            chown media_rw:media_rw "$ORIG_LOWER" 2>/dev/null
-            chmod 770 "$ORIG_LOWER" 2>/dev/null
-        fi
+        [ -d "$ORIG_LOWER" ] || continue
 
         mount_single_target "$ORIG_LOWER" "$PUB_REL" "$BEST_ORIG" "$VERBOSE"
     done < "$PUB_LIST"
 
     rm -f "$CAND_LIST" "$PUB_LIST" "$SEEN_ORIG_LOW"
 
-    if [ "$NOMEDIA_NEW" = "1" ] && command -v am >/dev/null 2>&1; then
-        am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///storage/emulated/0/$OUT_ROOT" >/dev/null 2>&1
-    fi
+    rm -f "$NATIVE_LIST"
+    unset NATIVE_LIST
 
     SUMMARY="生效 ${MOUNTED_COUNT} | 跳过 ${SKIPPED_COUNT} | 失败 ${FAILED_COUNT}"
     log_msg "执行汇总: $SUMMARY"
@@ -680,9 +665,9 @@ apply_bind_rules() {
     fi
 }
 
-unmount_bind_rules() {
+unmount_bind_rules() { with_bind_lock unmount_bind_rules_locked; }
+unmount_bind_rules_locked() {
     unmount_recorded_paths
-    safe_unmount_and_clean_root "Download/应用下载"
-    safe_unmount_and_clean_root "Download/app"
-    safe_unmount_and_clean_root "Download/App"
+    clean_parents
+
 }

@@ -1,6 +1,6 @@
 id=app_download_binder
 name=App Download Binder (应用下载目录归类)
-version=v3.4.0
-versionCode=340
+version=v3.4.1
+versionCode=341
 author=KrisWu & Antigravity
-description=一软件一文件夹直达下载内容（无多余子分类）| 支持 3 种目录层级自选 | 刷入即用 | 规则库引用自 Kindness-Net/storage-redirection-x-rules
+description=保留原生下载目录，跳过空目录和混有日志缓存的源 | 每个软件至多映射一个入口 | 规则库引用自 Kindness-Net/storage-redirection-x-rules
